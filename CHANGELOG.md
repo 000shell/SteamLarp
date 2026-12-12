@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.0.0 - 2026-12-12
+
+### Changed
+- **New name: SteamLarp** (was SteamFarm). The exe is now `SteamLarp.exe`. Settings, game names and covers move over by themselves from the old SteamFarm folder.
+
+### Added
+- **Start with Windows, in the tray** (Startup menu). SteamLarp opens hidden in the tray at logon and starts farming right away. It keeps retrying while Steam is still starting.
+- **Tray icon**: click to open the window. Right-click and pick **Quit** to stop farming and exit.
+- **Saved farm list**: the games you idle are saved and start idling again whenever SteamLarp opens.
+- While games are idling, the window's close button hides SteamLarp to the tray instead of stopping everything.
+- App and tray icon.
+
+### Fixed
+- **CS2 "no Steam logon" error in the middle of a match.** SteamLarp could start a process acting as a game while the real game was running, for example when you opened the game's achievements or when an idle restarted. Steam then logged the real game out. Now SteamLarp checks for the real game first and never idles, lists or changes achievements for a game that is running. If the game starts while it is idling, SteamLarp steps aside at once.
+- Auto-resume waits longer (30 seconds after a stop, 15 seconds after the game closes), so slow game launches are not interrupted.
+
+### Notes
+- While a game is idling, Steam lists it like a game on your PC and can show Uninstall in its menu. This is how Steam shows any running game; nothing is installed or downloaded. It goes back to normal when idling stops. See the README.
+
 ## 1.2.0 - 2026-12-11
 
 ### Fixed

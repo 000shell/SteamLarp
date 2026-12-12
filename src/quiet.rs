@@ -107,7 +107,7 @@ fn exe_name(pid: u32) -> Option<String> {
     }
 }
 
-/// Lists the apps a user would see in the taskbar, except Steam, Explorer and SteamFarm.
+/// Lists the apps a user would see in the taskbar, except Steam, Explorer and SteamLarp.
 pub fn open_apps() -> Vec<OpenApp> {
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         unsafe {

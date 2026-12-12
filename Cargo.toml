@@ -1,9 +1,9 @@
 [package]
-name = "steamfarm"
-version = "1.2.0"
+name = "steamlarp"
+version = "2.0.0"
 edition = "2024"
 license = "MIT"
-description = "Farm de horas e gerenciador de conquistas da Steam"
+description = "Steam hour idler and achievement manager for Windows"
 
 [dependencies]
 eframe = "0.38"
@@ -18,11 +18,13 @@ windows = { version = "0.62", features = [
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
     "Win32_System_Variant",
     "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

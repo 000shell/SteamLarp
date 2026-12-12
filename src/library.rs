@@ -163,3 +163,13 @@ pub fn download_cover(appid: u32) -> Option<PathBuf> {
     }
     None
 }
+
+/// Install folder as a lowercase prefix that process paths can be matched against.
+pub fn game_dir(appid: u32) -> Option<String> {
+    install_dir(appid).map(|p| p.to_string_lossy().to_lowercase().replace('/', "\\").trim_end_matches('\\').to_string() + "\\")
+}
+
+/// True when the real game (any process inside its install folder) is running.
+pub fn game_running(appid: u32) -> bool {
+    game_dir(appid).is_some_and(|d| crate::win::process_paths().iter().any(|p| p.starts_with(&d)))
+}

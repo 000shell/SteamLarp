@@ -4,19 +4,30 @@ mod app;
 mod library;
 mod quiet;
 mod steam;
+mod tray;
 mod win;
 
 use std::path::PathBuf;
 
 pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("SteamFarm");
+    let dir = base.join("SteamLarp");
+    if !dir.exists() {
+        // Renamed from SteamFarm: keep the old settings, names and covers.
+        let old = base.join("SteamFarm");
+        if old.exists() && std::fs::rename(&old, &dir).is_err() {
+            let _ = std::fs::create_dir_all(&dir);
+            for f in ["names.json", "hide_toasts", "farm.txt"] {
+                let _ = std::fs::copy(old.join(f), dir.join(f));
+            }
+        }
+    }
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
 
 fn main() {
-    if let Some(mode) = std::env::args().nth(1).filter(|a| a.starts_with("--")) {
+    if let Some(mode) = std::env::args().nth(1).filter(|a| a.starts_with("--") && a != "--tray") {
         std::process::exit(steam::run_child(&mode));
     }
     app::run();

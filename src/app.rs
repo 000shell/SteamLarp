@@ -10,6 +10,7 @@ use std::time::Instant;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 use crate::quiet;
+use crate::tray;
 use crate::win::{self, HIDE_TOASTS};
 
 fn hide_toasts_flag() -> std::path::PathBuf {
@@ -42,8 +43,12 @@ struct Idle {
     resumed: bool,
 }
 
-const RESUME_AFTER: u64 = 20;
-const GAME_GONE_FOR: u64 = 10;
+const RESUME_AFTER: u64 = 30;
+const GAME_GONE_FOR: u64 = 15;
+
+fn farm_file() -> std::path::PathBuf {
+    crate::data_dir().join("farm.txt")
+}
 
 enum AchState {
     Loading,
@@ -65,6 +70,10 @@ pub struct App {
     close_apps: Option<Vec<(quiet::OpenApp, bool)>>,
     awake: bool,
     last_watch: Instant,
+    saved: Vec<u32>,
+    tray_rx: Receiver<tray::TrayEvent>,
+    offscreen: bool,
+    hide_frames: u8, // eframe shows the window after its first frame: hide it again when started in the tray
     bulk: Option<(usize, usize, u64, usize)>, // done, total, unlocked, failed
     covers: HashMap<u32, Option<egui::TextureHandle>>, // None = decoding
     cover_tx: Sender<(u32, Option<std::path::PathBuf>)>,
@@ -87,6 +96,10 @@ fn child(mode: &str, appid: u32) -> std::io::Result<Child> {
 
 /// Runs a short-lived child, feeds it `input`, returns its stdout lines or its ERR text.
 fn run_once(mode: &str, appid: u32, input: String) -> Result<Vec<String>, String> {
+    if library::game_running(appid) {
+        // A second process acting as a running game makes Steam log the game out.
+        return Err("The game is running. Close it first.".into());
+    }
     let mut c = child(mode, appid).map_err(|e| e.to_string())?;
     let mut stdin = c.stdin.take().unwrap();
     let _ = stdin.write_all(input.as_bytes());
@@ -118,11 +131,17 @@ fn fmt_date(unix: u32) -> String {
 }
 
 pub fn run() {
+    let hidden = std::env::args().any(|a| a == "--tray");
+    let icon = egui::IconData { rgba: tray::icon_rgba(), width: 32, height: 32 };
+    let mut viewport = egui::ViewportBuilder::default();
+    if hidden {
+        viewport = viewport.with_position([-32000.0, -32000.0]); // off screen for the one frame eframe insists on showing
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1180.0, 760.0]).with_min_inner_size([820.0, 520.0]).with_title("SteamFarm"),
+        viewport: viewport.with_inner_size([1180.0, 760.0]).with_min_inner_size([820.0, 520.0]).with_title("SteamLarp").with_visible(!hidden).with_icon(icon),
         ..Default::default()
     };
-    let _ = eframe::run_native("SteamFarm", options, Box::new(|cc| Ok(Box::new(App::new(cc)))));
+    let _ = eframe::run_native("SteamLarp", options, Box::new(|cc| Ok(Box::new(App::new(cc)))));
 }
 
 impl App {
@@ -132,10 +151,19 @@ impl App {
         win::start_toast_hider();
         quiet::set_cpu_cap(false); // undo a cap left by a crash
         let (tx, rx) = channel();
+        let (tray_tx, tray_rx) = channel();
+        tray::start(tray_tx, cc.egui_ctx.clone());
+        tray::refresh_autostart();
+        // While hidden in the tray eframe only runs `logic` when asked: tick it.
+        let tick = cc.egui_ctx.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            tick.request_repaint();
+        });
         let names = library::load_names();
         let games = library::scan(&names);
         let cover_tx = cover_worker(tx.clone(), cc.egui_ctx.clone());
-        let app = App {
+        let mut app = App {
             games,
             names,
             idling: HashMap::new(),
@@ -149,6 +177,10 @@ impl App {
             close_apps: None,
             awake: false,
             last_watch: Instant::now(),
+            saved: Vec::new(),
+            tray_rx,
+            offscreen: std::env::args().any(|a| a == "--tray"),
+            hide_frames: if std::env::args().any(|a| a == "--tray") { 3 } else { 0 },
             bulk: None,
             covers: HashMap::new(),
             cover_tx,
@@ -157,6 +189,11 @@ impl App {
             ctx: cc.egui_ctx.clone(),
         };
         app.fetch_missing_names();
+        let saved: Vec<u32> = std::fs::read_to_string(farm_file()).unwrap_or_default().lines().filter_map(|l| l.trim().parse().ok()).collect();
+        for id in &saved {
+            app.start_idle_with(*id, true);
+        }
+        app.saved = saved;
         app
     }
 
@@ -181,16 +218,30 @@ impl App {
     }
 
     fn start_idle(&mut self, appid: u32) {
+        self.start_idle_with(appid, false);
+    }
+
+    /// `auto`: started by SteamLarp (saved list), so failures retry instead of dropping the game.
+    fn start_idle_with(&mut self, appid: u32, auto: bool) {
         if self.idling.contains_key(&appid) {
             return;
         }
         if self.idling.len() >= MAX_IDLE {
             return self.notify(format!("Steam counts at most {MAX_IDLE} games at once"), false);
         }
+        let game_dir = library::game_dir(appid);
+        let now = Instant::now();
+        // Never act as a game that is really running: Steam would log the game out.
+        if game_dir.as_ref().is_some_and(|d| win::process_paths().iter().any(|p| p.starts_with(d.as_str()))) {
+            self.idling.insert(appid, Idle { child: None, since: now, paused: Some(now), game_seen: Some(now), game_dir, resumed: true });
+            return;
+        }
         match self.spawn_idle(appid) {
             Ok(c) => {
-                let game_dir = library::install_dir(appid).map(|p| p.to_string_lossy().to_lowercase().replace('/', "\\") + "\\");
-                self.idling.insert(appid, Idle { child: Some(c), since: Instant::now(), paused: None, game_seen: None, game_dir, resumed: false });
+                self.idling.insert(appid, Idle { child: Some(c), since: now, paused: None, game_seen: None, game_dir, resumed: auto });
+            }
+            Err(_) if auto => {
+                self.idling.insert(appid, Idle { child: None, since: now, paused: Some(now), game_seen: None, game_dir, resumed: true });
             }
             Err(e) => self.notify(format!("Could not start: {e}"), false),
         }
@@ -223,31 +274,37 @@ impl App {
     }
 
     /// Steam stops an idle when you press Stop or launch the real game. Notice that,
-    /// wait until the game is closed, then idle again.
+    /// keep out of the way while the game runs, then idle again once it is closed.
     fn watch_idles(&mut self) {
         if self.last_watch.elapsed().as_secs() < 2 || self.idling.is_empty() {
             return;
         }
         self.last_watch = Instant::now();
-        let mut procs: Option<Vec<String>> = None;
+        let procs = win::process_paths();
+        let running = |dir: &Option<String>| dir.as_ref().is_some_and(|d| procs.iter().any(|p| p.starts_with(d.as_str())));
         let mut resume = Vec::new();
         for (&appid, i) in self.idling.iter_mut() {
+            let game_on = running(&i.game_dir);
+            if game_on {
+                i.game_seen = Some(Instant::now());
+            }
             if let Some(c) = i.child.as_mut() {
-                if matches!(c.try_wait(), Ok(Some(_))) {
+                let exited = matches!(c.try_wait(), Ok(Some(_)));
+                if game_on && !exited {
+                    // The real game started next to our idle: step aside at once.
+                    drop(c.stdin.take());
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
+                if exited || game_on {
                     i.child = None;
                     i.paused = Some(Instant::now());
                 }
                 continue;
             }
             let Some(paused) = i.paused else { continue };
-            if let Some(dir) = &i.game_dir {
-                if procs.get_or_insert_with(win::process_paths).iter().any(|p| p.starts_with(dir.as_str())) {
-                    i.game_seen = Some(Instant::now());
-                    continue;
-                }
-            }
             // Give the game time to start after Stop, and Steam time to see it closed.
-            if paused.elapsed().as_secs() >= RESUME_AFTER && i.game_seen.is_none_or(|t| t.elapsed().as_secs() >= GAME_GONE_FOR) {
+            if !game_on && paused.elapsed().as_secs() >= RESUME_AFTER && i.game_seen.is_none_or(|t| t.elapsed().as_secs() >= GAME_GONE_FOR) {
                 resume.push(appid);
             }
         }
@@ -265,6 +322,36 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Keeps farm.txt equal to the games being idled, so they come back on the next start.
+    fn save_farm_list(&mut self) {
+        let mut ids: Vec<u32> = self.idling.keys().copied().collect();
+        ids.sort();
+        if ids != self.saved {
+            let text: String = ids.iter().map(|i| format!("{i}\n")).collect();
+            let _ = std::fs::write(farm_file(), text);
+            self.saved = ids;
+        }
+    }
+
+    fn show_window(&mut self) {
+        if self.offscreen {
+            self.offscreen = false;
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(120.0, 80.0)));
+        }
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// Restores everything SteamLarp changed and stops idling, without touching the saved list.
+    fn shutdown(&mut self) {
+        win::restore_audio_now();
+        quiet::set_cpu_cap(false);
+        let ids: Vec<u32> = self.idling.keys().copied().collect();
+        ids.into_iter().for_each(|id| self.stop_idle(id));
+        tray::remove();
     }
 
     fn load_achievements(&mut self, appid: u32) {
@@ -386,7 +473,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new("SteamFarm").size(22.0).strong().color(ACCENT));
+                ui.label(RichText::new("SteamLarp").size(22.0).strong().color(ACCENT));
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.label(RichText::new("by").size(11.0).color(MUTED));
@@ -435,6 +522,15 @@ impl App {
                 ui.label(RichText::new(format!("Unlocking {done}/{total}")).color(ACCENT));
             }
             ui.separator();
+            ui.menu_button("Startup", |ui| {
+                let mut on = tray::autostart_enabled();
+                if ui.checkbox(&mut on, "Start with Windows, in the tray").changed() && !tray::set_autostart(on) {
+                    self.notify("Could not change the Windows startup list", false);
+                }
+                ui.label(RichText::new("The games you idle are saved and start idling again
+when SteamLarp opens. Closing the window while
+farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
+            });
             ui.menu_button("Quiet mode", |ui| {
                 let mut cap = quiet::cpu_capped();
                 if ui.checkbox(&mut cap, format!("Limit CPU to {}% (slower fans)", quiet::CPU_CAP)).changed() && !quiet::set_cpu_cap(cap) {
@@ -809,10 +905,37 @@ fn style(ctx: &egui::Context) {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = &ui.ctx().clone();
+    // Runs before every frame, and also while the window is hidden in the tray.
+    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_messages();
         self.watch_idles();
+        self.save_farm_list();
+        if self.awake != !self.idling.is_empty() {
+            self.awake = !self.idling.is_empty();
+            quiet::keep_awake(self.awake);
+        }
+        while let Ok(ev) = self.tray_rx.try_recv() {
+            match ev {
+                tray::TrayEvent::Show => self.show_window(),
+                tray::TrayEvent::Quit => {
+                    self.shutdown();
+                    std::process::exit(0);
+                }
+            }
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
+        if self.hide_frames > 0 {
+            self.hide_frames -= 1;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        // While farming, the close button hides to the tray instead of stopping everything.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.idling.is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         if !self.idling.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
@@ -828,10 +951,6 @@ impl eframe::App for App {
             self.confirm_dialog(ctx);
         }
         self.close_apps_dialog(ctx);
-        if self.awake != !self.idling.is_empty() {
-            self.awake = !self.idling.is_empty();
-            quiet::keep_awake(self.awake);
-        }
 
         if let Some((text, ok, at)) = &self.toast {
             if at.elapsed().as_secs() < 4 {
@@ -852,9 +971,6 @@ impl eframe::App for App {
 
 impl Drop for App {
     fn drop(&mut self) {
-        win::restore_audio_now();
-        quiet::set_cpu_cap(false);
-        let ids: Vec<u32> = self.idling.keys().copied().collect();
-        ids.into_iter().for_each(|id| self.stop_idle(id));
+        self.shutdown();
     }
 }
