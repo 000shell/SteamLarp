@@ -102,14 +102,14 @@ src/library.rs  finds your games, names and covers
 src/win.rs      registry, process list, popup hiding and Steam mute
 src/quiet.rs    quiet mode: CPU limit, close apps, screen off, keep awake
 src/tray.rs     tray icon and start with Windows
-assets/         steam_api64.dll from the Steamworks SDK redistributables
+assets/         steam_api64.dll (Steamworks SDK redistributables), app icon, Varela Round font
 ```
 
 ## Credits
 
 Made by **mzeera**. Discord: `8gwg`.
 
-Built with [egui](https://github.com/emilk/egui). Uses Valve's Steamworks API. Steam is a trademark of Valve Corporation. This project is not affiliated with or endorsed by Valve.
+Built with [egui](https://github.com/emilk/egui). UI font: [Varela Round](https://fonts.google.com/specimen/Varela+Round), SIL Open Font License 1.1 (assets/OFL-VarelaRound.txt). Uses Valve's Steamworks API. Steam is a trademark of Valve Corporation. This project is not affiliated with or endorsed by Valve.
 
 ## License
 

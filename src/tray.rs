@@ -38,9 +38,9 @@ unsafe impl Sync for Shared {}
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
 
-/// The app icon, 32x32 RGBA: a green rounded square with a dark "play" triangle.
+/// The app icon, 32x32 RGBA: a sage rounded square with a dark "play" triangle.
 pub fn icon_rgba() -> Vec<u8> {
-    let (g, d) = ([92u8, 214, 160], [13u8, 15, 20]);
+    let (g, d) = ([138u8, 190, 164], [17u8, 17, 19]);
     let mut px = Vec::with_capacity(SIZE * SIZE * 4);
     for y in 0..SIZE {
         for x in 0..SIZE {

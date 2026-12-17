@@ -22,12 +22,12 @@ fn hide_toasts_flag() -> std::path::PathBuf {
     crate::data_dir().join("hide_toasts")
 }
 const MAX_IDLE: usize = 32; // Steam only counts 32 games at once
-const BG: Color32 = Color32::from_rgb(13, 15, 20);
-const PANEL: Color32 = Color32::from_rgb(21, 24, 31);
-const CARD: Color32 = Color32::from_rgb(28, 32, 41);
-const ACCENT: Color32 = Color32::from_rgb(92, 214, 160);
-const MUTED: Color32 = Color32::from_rgb(130, 138, 155);
-const DANGER: Color32 = Color32::from_rgb(235, 100, 100);
+const BG: Color32 = Color32::from_rgb(17, 17, 19);
+const PANEL: Color32 = Color32::from_rgb(24, 24, 27);
+const CARD: Color32 = Color32::from_rgb(32, 32, 36);
+const ACCENT: Color32 = Color32::from_rgb(138, 190, 164); // soft sage
+const MUTED: Color32 = Color32::from_rgb(142, 142, 150);
+const DANGER: Color32 = Color32::from_rgb(222, 112, 112);
 
 enum Msg {
     Name(u32, String),
@@ -73,6 +73,11 @@ pub struct App {
     toast: Option<(String, bool, Instant)>,
     confirm_bulk: bool,
     tray_notice: Option<bool>,
+    tray_notice_last: bool,
+    close_apps_open: bool,
+    shown_at: Option<Instant>,  // window content fades in from here
+    hiding_at: Option<Instant>, // window content fades out, then the window hides
+    detail_at: (Option<u32>, Instant), // details panel content fades in on a new game
     close_apps: Option<Vec<(quiet::OpenApp, bool)>>,
     awake: bool,
     last_watch: Instant,
@@ -181,6 +186,11 @@ impl App {
             toast: None,
             confirm_bulk: false,
             tray_notice: None,
+            tray_notice_last: false,
+            close_apps_open: false,
+            shown_at: Some(Instant::now()),
+            hiding_at: None,
+            detail_at: (None, Instant::now()),
             close_apps: None,
             awake: false,
             last_watch: Instant::now(),
@@ -347,6 +357,8 @@ impl App {
             self.offscreen = false;
             self.ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(120.0, 80.0)));
         }
+        self.hiding_at = None;
+        self.shown_at = Some(Instant::now());
         self.ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -545,6 +557,7 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
                 }
                 if ui.button("Close other apps...").clicked() {
                     self.close_apps = Some(quiet::open_apps().into_iter().map(|a| (a, true)).collect());
+                    self.close_apps_open = true;
                     ui.close();
                 }
                 if ui.button("Turn screen off").clicked() {
@@ -591,10 +604,18 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
         let idle = self.idling.get(&g.appid).map(|i| i.since.elapsed().as_secs());
         let paused = self.idling.get(&g.appid).is_some_and(|i| i.child.is_none());
         let selected = self.selected == Some(g.appid);
-        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-        let painter = ui.painter_at(rect);
-        let hovered = resp.hovered();
-        let border = if selected { ACCENT } else if hovered { MUTED } else { Color32::TRANSPARENT };
+        let (slot, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        // Hover lifts the card with a soft shadow; hover and selection colours blend in.
+        let ctx = ui.ctx().clone();
+        let th = ctx.animate_bool_with_time_and_easing(resp.id.with("hover"), resp.hovered(), 0.16, egui::emath::easing::cubic_out);
+        let ts = ctx.animate_bool_with_time_and_easing(resp.id.with("sel"), selected, 0.2, egui::emath::easing::cubic_out);
+        let rect = slot.translate(Vec2::new(0.0, -4.0 * th));
+        if th > 0.0 {
+            let shadow = egui::epaint::Shadow { offset: [0, 8], blur: 20, spread: 0, color: Color32::from_black_alpha((120.0 * th) as u8) };
+            ui.painter().add(shadow.as_shape(rect, CornerRadius::same(10)));
+        }
+        let painter = ui.painter_at(slot.expand2(Vec2::new(0.0, 4.0)));
+        let border = Color32::TRANSPARENT.lerp_to_gamma(MUTED, th * 0.8).lerp_to_gamma(ACCENT, ts);
         painter.rect_filled(rect, CornerRadius::same(10), CARD);
         let cover = egui::Rect::from_min_size(rect.min, Vec2::new(size.x, size.x * 1.5));
         if !self.covers.contains_key(&g.appid) {
@@ -729,7 +750,7 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
                     for (a, w) in list.iter().zip(wanted.iter_mut()) {
                         let changed = a.unlocked != *w;
                         let frame = egui::Frame::new()
-                            .fill(if changed { Color32::from_rgb(30, 48, 42) } else { CARD })
+                            .fill(if changed { Color32::from_rgb(36, 44, 40) } else { CARD })
                             .corner_radius(6)
                             .inner_margin(8);
                         frame.show(ui, |ui| {
@@ -815,8 +836,9 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
-        let resp = egui::Modal::new(egui::Id::unique("confirm_bulk")).show(ctx, |ui| {
-            ui.set_width(380.0);
+        let open = self.confirm_bulk;
+        let Some(t) = dialog_t(ctx, "confirm_bulk", open) else { return };
+        let resp = dialog(ctx, "confirm_bulk", t, 380.0, |ui| {
             ui.label(RichText::new("Unlock every achievement?").size(18.0).strong());
             ui.add_space(6.0);
             ui.label(format!(
@@ -831,6 +853,9 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
             })
             .inner
         });
+        if !open {
+            return; // fading out: show only, no input
+        }
         let (go, cancel) = resp.inner;
         if go {
             self.confirm_bulk = false;
@@ -840,7 +865,38 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
         }
     }
 
+    /// Fades the window content out; `window_fade` hides the window when done.
     fn hide_to_tray(&mut self, ctx: &egui::Context) {
+        self.hiding_at = Some(Instant::now());
+        ctx.request_repaint();
+    }
+
+    /// Paints the show/hide fade over everything, and finishes a hide.
+    fn window_fade(&mut self, ctx: &egui::Context) {
+        let cover = if let Some(at) = self.hiding_at {
+            let t = ease(at, 0.16);
+            if t >= 1.0 {
+                self.hiding_at = None;
+                self.hide_now(ctx);
+            }
+            t
+        } else if let Some(at) = self.shown_at {
+            let t = 1.0 - ease(at, 0.28);
+            if t <= 0.0 {
+                self.shown_at = None;
+            }
+            t
+        } else {
+            0.0
+        };
+        if cover > 0.0 {
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("window_fade")));
+            painter.rect_filled(ctx.content_rect(), 0, BG.gamma_multiply(cover));
+            ctx.request_repaint();
+        }
+    }
+
+    fn hide_now(&mut self, ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         let n = self.idling.len();
         crate::tray::notify(
@@ -851,10 +907,11 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
 
     /// Tells the user, on close, that farming goes on in the tray. Some(checked) = open.
     fn tray_notice_dialog(&mut self, ctx: &egui::Context) {
-        let Some(mut dont_show) = self.tray_notice else { return };
+        let open = self.tray_notice.is_some();
+        let Some(t) = dialog_t(ctx, "tray_notice", open) else { return };
+        let mut dont_show = self.tray_notice.unwrap_or(self.tray_notice_last);
         let n = self.idling.len();
-        let resp = egui::Modal::new(egui::Id::unique("tray_notice")).show(ctx, |ui| {
-            ui.set_width(380.0);
+        let resp = dialog(ctx, "tray_notice", t, 380.0, |ui| {
             ui.label(RichText::new("SteamLarp keeps farming in the tray").size(18.0).strong());
             ui.add_space(6.0);
             ui.label(format!(
@@ -871,8 +928,12 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
             })
             .inner
         });
+        if !open {
+            return;
+        }
         let (ok, cancel) = resp.inner;
         self.tray_notice = Some(dont_show);
+        self.tray_notice_last = dont_show;
         if ok {
             if dont_show {
                 let _ = std::fs::write(tray_notice_flag(), "");
@@ -885,9 +946,13 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
     }
 
     fn close_apps_dialog(&mut self, ctx: &egui::Context) {
+        let open = self.close_apps_open;
+        let Some(t) = dialog_t(ctx, "close_apps", open) else {
+            self.close_apps = None; // fully faded out: drop the list
+            return;
+        };
         let Some(apps) = self.close_apps.as_mut() else { return };
-        let resp = egui::Modal::new(egui::Id::unique("close_apps")).show(ctx, |ui| {
-            ui.set_width(420.0);
+        let resp = dialog(ctx, "close_apps", t, 420.0, |ui| {
             ui.label(RichText::new("Close other apps").size(18.0).strong());
             ui.add_space(4.0);
             ui.label(RichText::new("Each app closes as if you clicked X, so it can still ask to save. Steam keeps running.").color(MUTED));
@@ -908,13 +973,16 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
             })
             .inner
         });
+        if !open {
+            return;
+        }
         let (go, cancel) = resp.inner;
         if go {
             let wins: Vec<isize> = apps.iter().filter(|(_, on)| *on).flat_map(|(a, _)| a.windows.clone()).collect();
             quiet::close(&wins);
-            self.close_apps = None;
+            self.close_apps_open = false;
         } else if cancel || resp.should_close() {
-            self.close_apps = None;
+            self.close_apps_open = false;
         }
     }
 }
@@ -943,16 +1011,71 @@ fn style(ctx: &egui::Context) {
     v.extreme_bg_color = BG;
     v.text_edit_bg_color = Some(CARD);
     v.selection.bg_fill = ACCENT.linear_multiply(0.5);
-    v.widgets.inactive.corner_radius = CornerRadius::same(6);
-    v.widgets.hovered.corner_radius = CornerRadius::same(6);
-    v.widgets.active.corner_radius = CornerRadius::same(6);
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = CornerRadius::same(8);
+    }
     v.widgets.inactive.weak_bg_fill = CARD;
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(40, 46, 58);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(44, 44, 49);
+    v.widgets.active.weak_bg_fill = Color32::from_rgb(52, 52, 58);
+    v.window_corner_radius = CornerRadius::same(12);
+    v.menu_corner_radius = CornerRadius::same(10);
+    v.window_stroke = Stroke::new(1.0, Color32::from_gray(44));
+    v.popup_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(110) };
+    v.window_shadow = egui::epaint::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(130) };
     ctx.set_visuals(v);
     ctx.all_styles_mut(|s| {
-        s.spacing.button_padding = Vec2::new(10.0, 5.0);
+        s.spacing.button_padding = Vec2::new(11.0, 5.0);
         s.spacing.item_spacing = Vec2::new(8.0, 6.0);
+        s.animation_time = 0.18; // menus, popups, collapsing parts
     });
+    // Rounded UI font (Varela Round, SIL OFL 1.1, see assets/OFL-VarelaRound.txt); the default fonts stay as fallback.
+    let mut fonts = egui::FontDefinitions::default();
+    fonts
+        .font_data
+        .insert("round".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/VarelaRound-Regular.ttf"))));
+    if let Some(f) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+        f.insert(0, "round".into());
+    }
+    ctx.set_fonts(fonts);
+}
+
+/// Eased 0..1 progress of an animation that started at `since`.
+fn ease(since: Instant, secs: f32) -> f32 {
+    let t = (since.elapsed().as_secs_f32() / secs).min(1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Open/close progress of a dialog, eased. None once it is fully closed.
+/// Called every frame (also while closed) so the first opening animates too.
+fn dialog_t(ctx: &egui::Context, name: &str, open: bool) -> Option<f32> {
+    let t = ctx.animate_bool_with_time_and_easing(egui::Id::unique(name).with("anim"), open, 0.2, egui::emath::easing::cubic_out);
+    (t > 0.0).then_some(t)
+}
+
+/// A dialog that fades and slides in: backdrop and card follow `t`.
+fn dialog<T>(ctx: &egui::Context, name: &str, t: f32, width: f32, content: impl FnOnce(&mut egui::Ui) -> T) -> egui::ModalResponse<T> {
+    let resp = egui::Modal::new(egui::Id::unique(name))
+        .backdrop_color(Color32::from_black_alpha((140.0 * t) as u8))
+        .frame(egui::Frame::NONE)
+        .show(ctx, |ui| {
+            ui.multiply_opacity(t);
+            egui::Frame::new()
+                .fill(PANEL)
+                .stroke(Stroke::new(1.0, Color32::from_gray(44)))
+                .corner_radius(14)
+                .inner_margin(18)
+                .shadow(egui::epaint::Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_black_alpha(140) })
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    content(ui)
+                })
+                .inner
+        });
+    if t < 1.0 {
+        let lift = egui::emath::TSTransform::from_translation(Vec2::new(0.0, (1.0 - t) * 16.0));
+        ctx.transform_layer_shapes(resp.response.layer_id, lift);
+    }
+    resp
 }
 
 impl eframe::App for App {
@@ -995,33 +1118,57 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
         egui::Panel::top("top").frame(egui::Frame::new().fill(BG).inner_margin(12)).show(ui, |ui| self.top_bar(ui));
-        if let Some(id) = self.selected {
-            egui::Panel::right("details")
-                .exact_size(380.0)
-                .frame(egui::Frame::new().fill(PANEL).inner_margin(14))
-                .show(ui, |ui| self.details(ui, id));
+        // Details panel slides in the first time; switching games fades the new content in.
+        if self.detail_at.0 != self.selected {
+            self.detail_at = (self.selected, Instant::now());
         }
+        let mut open = self.selected.is_some();
+        egui::Panel::right("details")
+            .exact_size(380.0)
+            .frame(egui::Frame::new().fill(PANEL).inner_margin(14))
+            .show_collapsible(ui, &mut open, |ui| {
+                if let Some(id) = self.selected {
+                    let t = ease(self.detail_at.1, 0.22);
+                    if t < 1.0 {
+                        ui.multiply_opacity(t);
+                        ui.ctx().request_repaint();
+                    }
+                    self.details(ui, id);
+                }
+            });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(14)).show(ui, |ui| self.grid(ui));
-        if self.confirm_bulk {
-            self.confirm_dialog(ctx);
-        }
+        self.confirm_dialog(ctx);
         self.close_apps_dialog(ctx);
         self.tray_notice_dialog(ctx);
 
         if let Some((text, ok, at)) = &self.toast {
-            if at.elapsed().as_secs() < 4 {
-                egui::Area::new(egui::Id::unique("toast")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -24.0]).show(ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(if *ok { ACCENT } else { DANGER })
-                        .corner_radius(8)
-                        .inner_margin(egui::Margin::symmetric(16, 10))
-                        .show(ui, |ui| ui.label(RichText::new(text).color(BG).strong()));
-                });
-                ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            const LIFE: f32 = 4.0;
+            let age = at.elapsed().as_secs_f32();
+            if age < LIFE {
+                // Slide up and fade in, then fade out at the end.
+                let t = ease(*at, 0.22).min(((LIFE - age) / 0.3).min(1.0));
+                egui::Area::new(egui::Id::unique("toast"))
+                    .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -24.0 + (1.0 - t) * 18.0])
+                    .fade_in(false)
+                    .show(ctx, |ui| {
+                        ui.multiply_opacity(t);
+                        egui::Frame::new()
+                            .fill(if *ok { ACCENT } else { DANGER })
+                            .corner_radius(10)
+                            .inner_margin(egui::Margin::symmetric(16, 10))
+                            .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(100) })
+                            .show(ui, |ui| ui.label(RichText::new(text).color(BG).strong()));
+                    });
+                if t < 1.0 {
+                    ctx.request_repaint();
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
             } else {
                 self.toast = None;
             }
         }
+        self.window_fade(ctx);
     }
 }
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.3.0 - 2026-12-17
+
+### Changed
+- **New look.** Calmer colours: neutral greys instead of blue-tinted ones, and a soft sage accent instead of the bright green (the app and tray icon follow). Rounded UI font (Varela Round). Rounder buttons, menus and dialogs, with soft shadows.
+
+### Added
+- **Smooth animations everywhere.**
+  - The window fades in when it opens (also from the tray) and fades out before it hides to the tray.
+  - Dialogs (unlock everything, close other apps, tray notice) fade and slide in, and fade out when closed; the backdrop dims smoothly.
+  - Menus (Startup, Quiet mode) fade in.
+  - The details panel slides in the first time you pick a game, and its content fades in when you switch games.
+  - Game cards lift with a soft shadow on hover, and the hover and selection borders blend in.
+  - Messages at the bottom slide up and fade in, then fade out.
+
 ## 2.2.0 - 2026-12-17
 
 ### Added
