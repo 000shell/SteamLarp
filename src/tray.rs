@@ -6,7 +6,9 @@ use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
-use windows::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, GetCursorPos,
     GetMessageW, HICON, MF_SEPARATOR, MF_STRING, MSG, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, TPM_RETURNCMD,
@@ -152,6 +154,24 @@ pub fn start(tx: Sender<TrayEvent>, ctx: egui::Context) {
             DispatchMessageW(&msg);
         }
     });
+}
+
+/// Shows a Windows notification from the tray icon. Windows drops it silently when
+/// notifications are turned off, so it is never the only notice.
+pub fn notify(title: &str, text: &str) {
+    let Some(s) = SHARED.get() else { return };
+    let Some(mut n) = *s.nid.lock().unwrap() else { return };
+    n.uFlags = NIF_INFO;
+    n.dwInfoFlags = NIIF_INFO;
+    for (d, c) in n.szInfoTitle.iter_mut().zip(title.encode_utf16().take(63)) {
+        *d = c;
+    }
+    for (d, c) in n.szInfo.iter_mut().zip(text.encode_utf16().take(255)) {
+        *d = c;
+    }
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &n);
+    }
 }
 
 /// Removes the icon now, so it does not linger in the tray after exit.

@@ -1,9 +1,18 @@
 # Changelog
 
+## 2.2.0 - 2026-12-17
+
+### Added
+- **App icon on the exe.** SteamLarp.exe now carries its icon (the green play square from the tray), so it shows in Explorer, on the taskbar and on shortcuts.
+- **Notice when SteamLarp goes to the tray.** Closing the window while games are idling now explains that farming continues in the tray, how to open it again and how to quit. Tick "Don't show this again" to hide it for good. A Windows notification from the tray icon also confirms it, when notifications are on in Windows.
+
+### Fixed
+- **Farming stopped after a short internet drop.** When Steam lost its connection to the Steam servers and reconnected (Wi-Fi blip, router restart), the idle processes stayed open but Steam could stop counting their playtime. Each idle now exits when Steam reports it lost or regained the server connection, and SteamLarp starts a fresh idle about 30 seconds later, so Steam registers the game again.
+
 ## 2.1.0 - 2026-12-16
 
 ### Fixed
-- **Farming stopped for good after the exe was moved or deleted.** SteamLarp started every idle from the exe it was opened from. If that file was gone (moved, deleted, or the folder cleaned up), any idle that had to restart, for example after you played a game or Steam stopped it, failed and stayed paused forever. SteamLarp now keeps its own copy in `%LOCALAPPDATA%SteamLarpSteamLarp.exe` and runs idles and "Start with Windows" from it, so the downloaded exe can be moved or deleted.
+- **Farming stopped for good after the exe was moved or deleted.** SteamLarp started every idle from the exe it was opened from. If that file was gone (moved, deleted, or the folder cleaned up), any idle that had to restart, for example after you played a game or Steam stopped it, failed and stayed paused forever. SteamLarp now keeps its own copy in `%LOCALAPPDATA%\SteamLarp\SteamLarp.exe` and runs idles and "Start with Windows" from it, so the downloaded exe can be moved or deleted.
 - **Idles kept "running" after Steam restarted.** When Steam closed or restarted, the idle processes could stay open without counting as playing, while SteamLarp still showed the timer. Each idle now checks Steam every 5 seconds and exits when Steam is gone. The game shows **PAUSED** and starts idling again once Steam is back.
 - Idle processes now clear Steam's callback queue, so it does not grow over days of farming.
 

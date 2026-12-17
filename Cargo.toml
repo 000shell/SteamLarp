@@ -1,6 +1,6 @@
 [package]
 name = "steamlarp"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2024"
 license = "MIT"
 description = "Steam hour idler and achievement manager for Windows"
@@ -32,3 +32,6 @@ windows = { version = "0.62", features = [
 opt-level = 3
 lto = "thin"
 strip = true
+
+[build-dependencies]
+embed-resource = "3"

@@ -13,6 +13,11 @@ use crate::quiet;
 use crate::tray;
 use crate::win::{self, HIDE_TOASTS};
 
+/// Present once the user ticked "Don't show this again" on the tray notice.
+fn tray_notice_flag() -> std::path::PathBuf {
+    crate::data_dir().join("no_tray_notice")
+}
+
 fn hide_toasts_flag() -> std::path::PathBuf {
     crate::data_dir().join("hide_toasts")
 }
@@ -67,6 +72,7 @@ pub struct App {
     add_id: String,
     toast: Option<(String, bool, Instant)>,
     confirm_bulk: bool,
+    tray_notice: Option<bool>,
     close_apps: Option<Vec<(quiet::OpenApp, bool)>>,
     awake: bool,
     last_watch: Instant,
@@ -174,6 +180,7 @@ impl App {
             add_id: String::new(),
             toast: None,
             confirm_bulk: false,
+            tray_notice: None,
             close_apps: None,
             awake: false,
             last_watch: Instant::now(),
@@ -833,6 +840,50 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
         }
     }
 
+    fn hide_to_tray(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        let n = self.idling.len();
+        crate::tray::notify(
+            "SteamLarp is still farming",
+            &format!("Idling {n} game{} in the tray. Click the icon to open, right-click it to quit.", if n == 1 { "" } else { "s" }),
+        );
+    }
+
+    /// Tells the user, on close, that farming goes on in the tray. Some(checked) = open.
+    fn tray_notice_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dont_show) = self.tray_notice else { return };
+        let n = self.idling.len();
+        let resp = egui::Modal::new(egui::Id::unique("tray_notice")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(RichText::new("SteamLarp keeps farming in the tray").size(18.0).strong());
+            ui.add_space(6.0);
+            ui.label(format!(
+                "Closing the window does not stop the {n} game{} being idled. SteamLarp moves to the tray, next to the clock. Click its icon to open it again, or right-click it and choose Quit to stop farming.",
+                if n == 1 { "" } else { "s" }
+            ));
+            ui.add_space(8.0);
+            ui.checkbox(&mut dont_show, "Don't show this again");
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let ok = ui.add(egui::Button::new(RichText::new("OK, hide to tray").color(BG).strong()).fill(ACCENT)).clicked();
+                let cancel = ui.button("Keep window open").clicked();
+                (ok, cancel)
+            })
+            .inner
+        });
+        let (ok, cancel) = resp.inner;
+        self.tray_notice = Some(dont_show);
+        if ok {
+            if dont_show {
+                let _ = std::fs::write(tray_notice_flag(), "");
+            }
+            self.tray_notice = None;
+            self.hide_to_tray(ctx);
+        } else if cancel || resp.should_close() {
+            self.tray_notice = None;
+        }
+    }
+
     fn close_apps_dialog(&mut self, ctx: &egui::Context) {
         let Some(apps) = self.close_apps.as_mut() else { return };
         let resp = egui::Modal::new(egui::Id::unique("close_apps")).show(ctx, |ui| {
@@ -934,7 +985,11 @@ impl eframe::App for App {
         // While farming, the close button hides to the tray instead of stopping everything.
         if ctx.input(|i| i.viewport().close_requested()) && !self.idling.is_empty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            if tray_notice_flag().exists() {
+                self.hide_to_tray(ctx);
+            } else {
+                self.tray_notice = Some(false);
+            }
         }
         if !self.idling.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
@@ -951,6 +1006,7 @@ impl eframe::App for App {
             self.confirm_dialog(ctx);
         }
         self.close_apps_dialog(ctx);
+        self.tray_notice_dialog(ctx);
 
         if let Some((text, ok, at)) = &self.toast {
             if at.elapsed().as_secs() < 4 {

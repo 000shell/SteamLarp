@@ -221,6 +221,7 @@ fn idle() -> Result<(), String> {
     let run_frame = api.sym::<unsafe extern "C" fn(i32)>(b"SteamAPI_ManualDispatch_RunFrame");
     let next = api.sym::<unsafe extern "C" fn(i32, *mut CallbackMsg) -> bool>(b"SteamAPI_ManualDispatch_GetNextCallback");
     let free = api.sym::<unsafe extern "C" fn(i32)>(b"SteamAPI_ManualDispatch_FreeLastCallback");
+    let mut first = true;
     loop {
         std::thread::sleep(Duration::from_secs(5));
         unsafe {
@@ -233,8 +234,16 @@ fn idle() -> Result<(), String> {
             run_frame(api.pipe);
             let mut msg = std::mem::zeroed::<CallbackMsg>();
             while next(api.pipe, &mut msg) {
+                let id = msg.id;
                 free(api.pipe);
+                // SteamServersConnected (101) / Disconnected (103): Steam lost its server
+                // connection (network drop) and playtime may stop counting. Exit, so the
+                // app starts a fresh idle that Steam registers again.
+                if !first && (id == 101 || id == 103) {
+                    std::process::exit(4);
+                }
             }
+            first = false;
         }
     }
 }
