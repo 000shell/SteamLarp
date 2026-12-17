@@ -26,6 +26,36 @@ pub fn data_dir() -> PathBuf {
     dir
 }
 
+/// The exe that idles and starts with Windows: a copy in the data folder, so the
+/// downloaded exe can be moved or deleted while SteamLarp keeps farming.
+pub fn stable_exe() -> PathBuf {
+    static EXE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| {
+        let dst = data_dir().join("SteamLarp.exe");
+        let Ok(cur) = std::env::current_exe() else { return dst };
+        if cur == dst {
+            return dst;
+        }
+        // Old copies left by earlier swaps; ones still in use stay until next time.
+        for e in std::fs::read_dir(data_dir()).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().ends_with(".old") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        let meta = |p: &PathBuf| std::fs::metadata(p).ok().map(|m| (m.len(), m.modified().ok()));
+        if meta(&cur).map(|m| m.0) != meta(&dst).map(|m| m.0) || meta(&cur).and_then(|m| m.1) > meta(&dst).and_then(|m| m.1) {
+            // Copy beside it, then swap: the current copy may be in use by running idles.
+            let tmp = dst.with_extension("new");
+            if std::fs::copy(&cur, &tmp).is_ok() {
+                let _ = std::fs::rename(&dst, dst.with_extension(format!("{}.old", std::process::id())));
+                let _ = std::fs::rename(&tmp, &dst);
+            }
+        }
+        if dst.exists() { dst } else { cur }
+    })
+    .clone()
+}
+
 fn main() {
     if let Some(mode) = std::env::args().nth(1).filter(|a| a.starts_with("--") && a != "--tray") {
         std::process::exit(steam::run_child(&mode));

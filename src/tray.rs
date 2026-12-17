@@ -169,7 +169,7 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "SteamLarp";
 
 fn run_command() -> Option<String> {
-    Some(format!("\"{}\" --tray", std::env::current_exe().ok()?.display()))
+    Some(format!("\"{}\" --tray", crate::stable_exe().display()))
 }
 
 pub fn autostart_enabled() -> bool {

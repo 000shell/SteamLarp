@@ -210,11 +210,33 @@ pub fn run_child(mode: &str) -> i32 {
 }
 
 fn idle() -> Result<(), String> {
-    let _api = Api::init()?;
+    let api = Api::init()?;
     println!("OK");
     // The parent holds our stdin: EOF means it closed or died, so stop farming.
-    let _ = std::io::stdin().read_to_end(&mut Vec::new());
-    Ok(())
+    std::thread::spawn(|| {
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        std::process::exit(0);
+    });
+    let running = api.sym::<unsafe extern "C" fn() -> bool>(b"SteamAPI_IsSteamRunning");
+    let run_frame = api.sym::<unsafe extern "C" fn(i32)>(b"SteamAPI_ManualDispatch_RunFrame");
+    let next = api.sym::<unsafe extern "C" fn(i32, *mut CallbackMsg) -> bool>(b"SteamAPI_ManualDispatch_GetNextCallback");
+    let free = api.sym::<unsafe extern "C" fn(i32)>(b"SteamAPI_ManualDispatch_FreeLastCallback");
+    loop {
+        std::thread::sleep(Duration::from_secs(5));
+        unsafe {
+            // If Steam closes or restarts, this process no longer counts as playing.
+            // Exit, so the app marks the game paused and starts a fresh idle later.
+            if !running() {
+                std::process::exit(3);
+            }
+            // Drain callbacks so they do not pile up over days of idling.
+            run_frame(api.pipe);
+            let mut msg = std::mem::zeroed::<CallbackMsg>();
+            while next(api.pipe, &mut msg) {
+                free(api.pipe);
+            }
+        }
+    }
 }
 
 fn list() -> Result<(), String> {

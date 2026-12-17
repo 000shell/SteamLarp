@@ -24,6 +24,8 @@ Requirements:
 - **Stop all**: stops every idling game.
 - Each idling game shows a timer on its card.
 - **Saved list**: the games you idle are saved. They start idling again the next time SteamLarp opens.
+- **Safe to move the exe**: SteamLarp copies itself to `%LOCALAPPDATA%SteamLarpSteamLarp.exe` and farms from there, so you can move or delete the downloaded exe.
+- **Steam restarts**: if Steam closes or restarts, the games show **PAUSED** and start idling again once Steam is back.
 - **Play while farming**: SteamLarp never runs next to a game you are really playing. If you start a game it is idling, it steps aside at once and the card shows **PAUSED**. About 15 seconds after you close the game, it idles again by itself. To stop for good, use **Stop idling** in SteamLarp.
 
 ### Tray and startup

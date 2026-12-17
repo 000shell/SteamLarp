@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0 - 2026-12-16
+
+### Fixed
+- **Farming stopped for good after the exe was moved or deleted.** SteamLarp started every idle from the exe it was opened from. If that file was gone (moved, deleted, or the folder cleaned up), any idle that had to restart, for example after you played a game or Steam stopped it, failed and stayed paused forever. SteamLarp now keeps its own copy in `%LOCALAPPDATA%SteamLarpSteamLarp.exe` and runs idles and "Start with Windows" from it, so the downloaded exe can be moved or deleted.
+- **Idles kept "running" after Steam restarted.** When Steam closed or restarted, the idle processes stayed open but no longer counted as playing, while SteamLarp still showed the timer. Each idle now checks Steam every 5 seconds and exits when Steam is gone. The game shows **PAUSED** and starts idling again once Steam is back.
+- Idle processes now clear Steam's callback queue, so it does not grow over days of farming.
+
 ## 2.0.0 - 2026-12-12
 
 ### Changed

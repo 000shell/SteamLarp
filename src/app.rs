@@ -83,7 +83,7 @@ pub struct App {
 }
 
 fn child(mode: &str, appid: u32) -> std::io::Result<Child> {
-    Command::new(std::env::current_exe()?)
+    Command::new(crate::stable_exe())
         .arg(mode)
         .env("SteamAppId", appid.to_string())
         .env("SteamGameId", appid.to_string())
