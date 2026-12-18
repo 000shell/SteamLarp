@@ -33,6 +33,7 @@ Requirements:
 - **Startup > Start with Windows, in the tray**: SteamLarp opens hidden in the system tray when you log in to Windows and starts idling your saved games right away. If Steam is still starting, it keeps retrying.
 - While games are idling, the window's close button hides SteamLarp to the tray instead of quitting. The first time, a notice explains this (tick "Don't show this again" to skip it). Click the tray icon to open it again. Right-click it and pick **Quit** to stop farming and exit.
 - With nothing idling, the close button quits as usual.
+- Only one SteamLarp runs at a time. Opening `SteamLarp.exe` again brings the window that is already open to the front, from the tray, minimized or behind other windows.
 
 The time is recorded by Steam itself, the same way as real play. For example, 4 minutes of idling Far Cry 3 added 4 minutes to its playtime.
 

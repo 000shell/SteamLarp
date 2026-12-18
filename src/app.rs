@@ -987,20 +987,29 @@ farming keeps SteamLarp in the tray.").size(11.0).color(MUTED));
     }
 }
 
+/// Covers decoded (and downloaded when missing) at once: first open downloads many.
+const COVER_WORKERS: usize = 8;
+
 /// Decodes covers off the UI thread, shrunk to card size so 100+ games stay light on memory.
+/// Several workers share the queue, so one slow download does not hold up the rest.
 fn cover_worker(tx: Sender<Msg>, ctx: egui::Context) -> Sender<(u32, Option<std::path::PathBuf>)> {
     let (req_tx, req_rx) = channel::<(u32, Option<std::path::PathBuf>)>();
-    std::thread::spawn(move || {
-        for (id, local) in req_rx {
-            let decoded = local.and_then(|p| image::open(p).ok());
-            let img = decoded.or_else(|| library::download_cover(id).and_then(|p| image::open(p).ok())).map(|i| {
-                let rgba = i.resize_to_fill(264, 396, image::imageops::FilterType::Triangle).to_rgba8();
-                egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba)
-            });
-            let _ = tx.send(Msg::Cover(id, img));
-            ctx.request_repaint();
-        }
-    });
+    let req_rx = std::sync::Arc::new(std::sync::Mutex::new(req_rx));
+    for _ in 0..COVER_WORKERS {
+        let (rx, tx, ctx) = (req_rx.clone(), tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            loop {
+                let Ok((id, local)) = rx.lock().unwrap().recv() else { break };
+                let decoded = local.and_then(|p| image::open(p).ok());
+                let img = decoded.or_else(|| library::download_cover(id).and_then(|p| image::open(p).ok())).map(|i| {
+                    let rgba = i.resize_to_fill(264, 396, image::imageops::FilterType::Triangle).to_rgba8();
+                    egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba)
+                });
+                let _ = tx.send(Msg::Cover(id, img));
+                ctx.request_repaint();
+            }
+        });
+    }
     req_tx
 }
 

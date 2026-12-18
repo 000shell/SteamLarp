@@ -60,6 +60,14 @@ fn main() {
     if let Some(mode) = std::env::args().nth(1).filter(|a| a.starts_with("--") && a != "--tray") {
         std::process::exit(steam::run_child(&mode));
     }
+    if !win::claim_single_instance() {
+        // Already running: bring that window up instead of opening a second SteamLarp.
+        // Started by Windows at logon (--tray) it stays quiet and just exits.
+        if !std::env::args().any(|a| a == "--tray") {
+            win::show_running_instance();
+        }
+        return;
+    }
     app::run();
 }
 

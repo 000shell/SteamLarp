@@ -22,6 +22,9 @@ pub enum TrayEvent {
 }
 
 const WM_TRAY: u32 = WM_APP + 1;
+/// Sent by a second SteamLarp started while this one runs: bring the window up.
+pub const WM_SHOW_EXISTING: u32 = WM_APP + 2;
+pub const TRAY_CLASS: windows::core::PCWSTR = w!("SteamLarpTray");
 const ID_OPEN: usize = 1;
 const ID_QUIT: usize = 2;
 const SIZE: usize = 32;
@@ -107,6 +110,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             }
             return LRESULT(0);
         }
+        if m == WM_SHOW_EXISTING {
+            send(TrayEvent::Show);
+            return LRESULT(0);
+        }
         if SHARED.get().is_some_and(|s| s.taskbar_created != 0 && m == s.taskbar_created) {
             add_icon(); // Explorer restarted: put the icon back
         }
@@ -118,7 +125,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 pub fn start(tx: Sender<TrayEvent>, ctx: egui::Context) {
     std::thread::spawn(move || unsafe {
         let inst = GetModuleHandleW(None).ok().map(|m| m.into());
-        let class = w!("SteamLarpTray");
+        let class = TRAY_CLASS;
         let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst.unwrap_or_default(), lpszClassName: class, ..Default::default() };
         RegisterClassW(&wc);
         let Ok(hwnd) = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("SteamLarp"), WS_OVERLAPPED, 0, 0, 0, 0, None, None, inst, None) else {

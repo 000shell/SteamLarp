@@ -217,6 +217,44 @@ pub fn restore_audio_now() {
     .join();
 }
 
+/// True if this is the only SteamLarp window process. The named mutex is held
+/// (never closed) for the life of the process; Windows frees it on exit, even after a crash.
+pub fn claim_single_instance() -> bool {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    unsafe {
+        match CreateMutexW(None, false, windows::core::w!("Local\\SteamLarp.SingleInstance")) {
+            Ok(h) => {
+                let first = GetLastError() != ERROR_ALREADY_EXISTS;
+                let _ = h; // HANDLE has no Drop: never closed, so held until exit
+                first
+            }
+            Err(_) => true, // cannot tell: better two windows than none
+        }
+    }
+}
+
+/// Asks the running SteamLarp to show, restore and focus its window.
+pub fn show_running_instance() {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, PostMessageW};
+    // The other instance may still be starting: give its tray window a few seconds to appear.
+    for _ in 0..50 {
+        unsafe {
+            if let Ok(h) = FindWindowW(crate::tray::TRAY_CLASS, None) {
+                let mut pid = 0;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                // This process was just started by the user, so it may hand its right to
+                // take the foreground to the running one; otherwise Windows only flashes the taskbar.
+                let _ = AllowSetForegroundWindow(pid);
+                let _ = PostMessageW(Some(h), crate::tray::WM_SHOW_EXISTING, WPARAM(0), LPARAM(0));
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Full paths of all running processes, lowercase with backslashes.
 pub fn process_paths() -> Vec<String> {
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};

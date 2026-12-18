@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0 - 2026-12-18
+
+### Changed
+- **Only one SteamLarp at a time.** Opening `SteamLarp.exe` while SteamLarp is already running no longer starts a second copy (which also farmed the saved list a second time). The window that is already open comes to the front instead, whether it was in the tray, minimized or behind other windows. When Windows starts SteamLarp at logon and it is already running, the new copy just exits.
+
+### Fixed
+- **Game covers loaded slowly the first time.** Covers missing from Steam's local cache were downloaded one at a time, each over a new connection. They now download and decode 8 at a time over reused connections, so the library fills in much faster on first open. A download cut off midway no longer leaves a broken cover behind.
+
 ## 2.3.0 - 2026-12-17
 
 ### Changed

@@ -153,13 +153,22 @@ pub fn download_cover(appid: u32) -> Option<PathBuf> {
     if path.exists() {
         return Some(path);
     }
+    // One agent for every download: connections to the CDN are kept and reused,
+    // instead of a new TLS handshake per cover.
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(15))).build().into()
+    });
     for file in ["library_600x900.jpg", "header.jpg"] {
         let url = format!("https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/{appid}/{file}");
-        let Ok(mut r) = ureq::get(&url).call() else { continue };
-        let Ok(bytes) = r.body_mut().read_to_vec() else { continue };
-        if std::fs::write(&path, bytes).is_ok() {
+        let Ok(mut r) = agent.get(&url).call() else { continue };
+        let Ok(bytes) = r.body_mut().with_config().limit(16 * 1024 * 1024).read_to_vec() else { continue };
+        // Write beside it, then rename: a half-written file must never pass for a cover.
+        let tmp = path.with_extension(format!("{}.part", std::process::id()));
+        if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
             return Some(path);
         }
+        let _ = std::fs::remove_file(&tmp);
     }
     None
 }
