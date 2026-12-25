@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **"Game is already running" when opening a game that was idling.** Opening an idling game from its desktop shortcut made Steam refuse, because it saw the idle as the game. SteamLarp now notices the launch in Steam's log and stops that idle right away, so the same click opens the real game. The other games keep idling, and this one resumes after you close it.
+
 ## 2.4.0 - 2026-12-18
 
 ### Changed

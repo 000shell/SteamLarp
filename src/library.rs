@@ -1,6 +1,7 @@
 //! Finds the user's games from Steam's local files and fills in names from the store.
 
 use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const SKIP: &[u32] = &[228980]; // Steamworks Common Redistributables
@@ -176,6 +177,35 @@ pub fn download_cover(appid: u32) -> Option<PathBuf> {
 /// Install folder as a lowercase prefix that process paths can be matched against.
 pub fn game_dir(appid: u32) -> Option<String> {
     install_dir(appid).map(|p| p.to_string_lossy().to_lowercase().replace('/', "\\").trim_end_matches('\\').to_string() + "\\")
+}
+
+/// AppID in a Steam console log line about a game being launched:
+/// `[date] GameAction [AppID 730, ActionID 2] : LaunchApp changed task to ...`
+pub fn launching(line: &str) -> Option<u32> {
+    let (id, rest) = line.split_once("GameAction [AppID ")?.1.split_once(',')?;
+    if rest.contains(": LaunchApp ") { id.parse().ok() } else { None }
+}
+
+/// Follows Steam's console log forever and reports each game Steam starts launching.
+/// A desktop shortcut only asks Steam to launch, so this shows up before any game process.
+pub fn watch_launches(mut found: impl FnMut(u32)) {
+    let path = steam_dir().join("logs/console_log.txt");
+    let mut pos = std::fs::metadata(&path).map_or(0, |m| m.len());
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let Ok(mut f) = std::fs::File::open(&path) else { continue };
+        if f.metadata().is_ok_and(|m| m.len() < pos) {
+            pos = 0; // Steam started a new log
+        }
+        let mut new = Vec::new();
+        if f.seek(SeekFrom::Start(pos)).is_err() || f.read_to_end(&mut new).is_err() {
+            continue;
+        }
+        // A line still being written waits for the next round.
+        let end = new.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        pos += end as u64;
+        String::from_utf8_lossy(&new[..end]).lines().filter_map(launching).for_each(&mut found);
+    }
 }
 
 /// True when the real game (any process inside its install folder) is running.

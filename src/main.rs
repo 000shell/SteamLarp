@@ -73,7 +73,14 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use crate::library::launching;
     use crate::steam::Achievement;
+
+    #[test]
+    fn launch_lines_in_steam_log() {
+        assert_eq!(launching("[2026-12-24 00:18:57] GameAction [AppID 730, ActionID 2] : LaunchApp changed task to UpdatingAppInfo with \"\""), Some(730));
+        assert_eq!(launching("[2026-12-24 00:14:46] Game process added : AppID 730 \"SteamLarp.exe --idle\", ProcID 3292, IP 0.0.0.0:0"), None);
+    }
 
     #[test]
     fn achievement_line_roundtrip() {

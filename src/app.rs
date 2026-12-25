@@ -32,6 +32,7 @@ const DANGER: Color32 = Color32::from_rgb(222, 112, 112);
 enum Msg {
     Name(u32, String),
     IdleFailed(u32, String),
+    Launching(u32),
     Achievements(u32, Result<Vec<Achievement>, String>),
     Applied(u32, Result<String, String>),
     Cover(u32, Option<egui::ColorImage>),
@@ -46,6 +47,18 @@ struct Idle {
     game_seen: Option<Instant>,   // last time the real game was running
     game_dir: Option<String>,     // install folder, to spot the real game
     resumed: bool,
+}
+
+impl Idle {
+    /// Stops the idle process but keeps the game listed: `watch_idles` resumes it later.
+    fn step_aside(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            drop(c.stdin.take());
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        self.paused = Some(Instant::now());
+    }
 }
 
 const RESUME_AFTER: u64 = 30;
@@ -170,6 +183,13 @@ impl App {
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
             tick.request_repaint();
+        });
+        let (launch_tx, launch_ctx) = (tx.clone(), cc.egui_ctx.clone());
+        std::thread::spawn(move || {
+            library::watch_launches(|id| {
+                let _ = launch_tx.send(Msg::Launching(id));
+                launch_ctx.request_repaint();
+            })
         });
         let names = library::load_names();
         let games = library::scan(&names);
@@ -306,16 +326,9 @@ impl App {
                 i.game_seen = Some(Instant::now());
             }
             if let Some(c) = i.child.as_mut() {
-                let exited = matches!(c.try_wait(), Ok(Some(_)));
-                if game_on && !exited {
-                    // The real game started next to our idle: step aside at once.
-                    drop(c.stdin.take());
-                    let _ = c.kill();
-                    let _ = c.wait();
-                }
-                if exited || game_on {
-                    i.child = None;
-                    i.paused = Some(Instant::now());
+                // Steam stopped it, or the real game started next to our idle: step aside at once.
+                if game_on || matches!(c.try_wait(), Ok(Some(_))) {
+                    i.step_aside();
                 }
                 continue;
             }
@@ -427,18 +440,19 @@ impl App {
                 }
                 Msg::IdleFailed(id, e) => match self.idling.get_mut(&id).filter(|i| i.resumed) {
                     // An automatic restart failed (Steam busy or offline): stay paused and retry.
-                    Some(i) => {
-                        if let Some(mut c) = i.child.take() {
-                            let _ = c.kill();
-                            let _ = c.wait();
-                        }
-                        i.paused = Some(Instant::now());
-                    }
+                    Some(i) => i.step_aside(),
                     None => {
                         self.stop_idle(id);
                         self.notify(format!("{id}: {e}"), false);
                     }
                 },
+                // Steam waits about 5 seconds for the idle to exit, then opens the game.
+                // If the idle stays, it refuses with "already running" (AppError_16).
+                Msg::Launching(id) => {
+                    if let Some(i) = self.idling.get_mut(&id) {
+                        i.step_aside();
+                    }
+                }
                 Msg::Achievements(id, r) => {
                     if self.ach.as_ref().is_some_and(|(a, _)| *a == id) {
                         self.ach = Some((
